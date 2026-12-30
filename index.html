@@ -662,6 +662,241 @@
         { q: 'A farmer has 15 sheep. All but 8 run away. How many are left?', opts: ['7', '8', '15'], ans: 1, exp: '“All but 8” means 8 sheep stayed!' }
       ]
     };
+
+    const BADGES = [
+      { id: 'first', icon: '🌱', title: 'First Win' },
+      { id: 'star5', icon: '⭐', title: 'Perfect Score' },
+      { id: 'explorer', icon: '🧭', title: 'Explorer' },
+      { id: 'pts100', icon: '💯', title: '100 Pts' },
+      { id: 'pts250', icon: '🔥', title: '250 Pts' },
+      { id: 'prize', icon: '👑', title: 'Prize Champ' }
+    ];
+
+    const TRACKS = {
+      my_preschool: {
+        label: { en: 'Malaysia Preschool (KP2026)', ms: 'Prasekolah Malaysia (KP2026)' },
+        subjects: [
+          { id: 'pre_count', icon: '🔢', name: { en: 'Numbers & Shapes', ms: 'Nombor & Bentuk' }, desc: { en: 'Counting, colours & sizes', ms: 'Mengira, warna & saiz' } },
+          { id: 'pre_lang', icon: '🔤', name: { en: 'ABCs & Suku Kata', ms: 'ABC & Suku Kata' }, desc: { en: 'Sounds, letters & words', ms: 'Bunyi, huruf & perkataan' } },
+          { id: 'pre_world', icon: '🌈', name: { en: 'My World', ms: 'Dunia Saya' }, desc: { en: 'Animals, manners & habits', ms: 'Haiwan, adab & tabiat' } }
+        ]
+      },
+      my_std1: {
+        label: { en: 'Malaysia Standard 1 (KSSR)', ms: 'Tahun 1 Malaysia (KSSR)' },
+        subjects: [
+          { id: 'std1_bm', icon: '🇲🇾', name: { en: 'Bahasa Melayu', ms: 'Bahasa Melayu' }, desc: { en: 'Tatabahasa & ejaan', ms: 'Tatabahasa & ejaan' } },
+          { id: 'std1_en', icon: '🇬🇧', name: { en: 'English', ms: 'Bahasa Inggeris' }, desc: { en: 'Vocabulary & reading', ms: 'Kosa kata & bacaan' } },
+          { id: 'std1_math', icon: '➕', name: { en: 'Mathematics', ms: 'Matematik' }, desc: { en: 'Addition, subtraction & RM', ms: 'Tambah, tolak & RM' } },
+          { id: 'std1_sci', icon: '🔬', name: { en: 'Science', ms: 'Sains' }, desc: { en: 'Living things & senses', ms: 'Benda hidup & deria' } }
+        ]
+      },
+      uk_y3: {
+        label: { en: 'British International — Year 3', ms: 'Antarabangsa British — Tahun 3' },
+        subjects: [
+          { id: 'y3_sci', icon: '🧪', name: { en: 'Science', ms: 'Sains' }, desc: { en: 'Forces, matter & habitats', ms: 'Daya, jirim & habitat' } },
+          { id: 'y3_math', icon: '📐', name: { en: 'Maths', ms: 'Matematik' }, desc: { en: 'Fractions, perimeter & time', ms: 'Pecahan, perimeter & masa' } },
+          { id: 'y3_eng', icon: '📚', name: { en: 'English', ms: 'Bahasa Inggeris' }, desc: { en: 'Grammar & spelling', ms: 'Tatabahasa & ejaan' } },
+          { id: 'y3_geo', icon: '🌍', name: { en: 'Geo & History', ms: 'Geografi & Sejarah' }, desc: { en: 'Maps, Egypt & oceans', ms: 'Peta, Mesir & lautan' } },
+          { id: 'y3_logic', icon: '🧩', name: { en: 'Logic & Riddles', ms: 'Logik & Teka-teki' }, desc: { en: 'Patterns & puzzles', ms: 'Corak & teka-teki' } }
+        ]
+      }
+    };
+
+    let state = loadState();
+    let soundEnabled = true;
+    let synth = null;
+    let session = null;
+    let wStep = 1;
+    let draft = { lang: 'en', name: '', avatar: '🌟', theme: 'peach', age: 7, track: 'my_std1', std1Lang: 'en' };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn('Save failed:', e);
+      }
+    }
+
+    function t(key) {
+      const lang = (state && state.lang) || draft.lang || 'en';
+      return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+    }
+
+    function applyTheme(id) {
+      document.body.setAttribute('data-theme', id || 'peach');
+    }
+
+    function showView(id) {
+      const header = document.getElementById('appHeader');
+      if (id === 'onboardingView') header.classList.add('hidden');
+      else header.classList.remove('hidden');
+      ['onboardingView', 'dashboardView', 'quizView', 'summaryView'].forEach(v => {
+        document.getElementById(v).classList.toggle('hidden', v !== id);
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      document.getElementById('soundIcon').className = soundEnabled
+        ? 'fa-solid fa-volume-high text-rose-500'
+        : 'fa-solid fa-volume-xmark text-stone-400';
+      if (!soundEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+    }
+
+    function playTone(kind) {
+      if (!soundEnabled || typeof Tone === 'undefined') return;
+      try {
+        if (Tone.context.state !== 'running') Tone.start();
+        if (!synth) synth = new Tone.Synth().toDestination();
+        if (kind === 'ok') synth.triggerAttackRelease('C6', '16n');
+        if (kind === 'bad') synth.triggerAttackRelease('A2', '12n');
+        if (kind === 'win') synth.triggerAttackRelease('G5', '8n');
+      } catch {}
+    }
+
+    function speakText(text, langCode) {
+      if (!soundEnabled || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = langCode === 'ms' ? 'ms-MY' : 'en-GB';
+        u.rate = 0.92;
+        window.speechSynthesis.speak(u);
+      } catch {}
+    }
+
+    // ---------- ONBOARDING WIZARD ----------
+    function initWizard() {
+      wStep = 1;
+      draft = {
+        lang: (state && state.lang) || 'en',
+        name: (state && state.name) || '',
+        avatar: (state && state.avatar) || '🌟',
+        theme: (state && state.theme) || 'peach',
+        age: (state && state.age) || 7,
+        track: (state && state.track) || 'my_std1',
+        std1Lang: (state && state.std1Lang) || 'en'
+      };
+      applyTheme(draft.theme);
+      document.getElementById('wInputName').value = draft.name;
+      document.getElementById('wInputPin').value = '';
+      document.getElementById('wError').textContent = '';
+
+      document.getElementById('wAvatarGrid').innerHTML = AVATARS.map(a =>
+        `<button type="button" onclick="selectWizardAvatar('${a}')" data-av="${a}"
+          class="w-av-btn p-2 rounded-xl border-2 text-2xl cursor-pointer bg-white border-stone-200">${a}</button>`
+      ).join('');
+      document.getElementById('wThemeGrid').innerHTML = THEMES.map(th =>
+        `<button type="button" onclick="selectWizardTheme('${th.id}')" data-th="${th.id}"
+          class="w-th-btn p-2 rounded-xl border-2 cursor-pointer bg-white border-stone-200 flex flex-col items-center gap-1">
+          <span class="w-6 h-6 rounded-full" style="background:${th.swatch}"></span>
+          <span class="text-[10px] font-semibold">${th.label}</span>
+        </button>`
+      ).join('');
+      document.getElementById('wAgeGrid').innerHTML = [4,5,6,7,8,9,10,11].map(age =>
+        `<button type="button" onclick="selectWizardAge(${age})" data-age="${age}"
+          class="w-age-btn py-3 rounded-2xl border-2 font-display font-bold text-lg cursor-pointer bg-white border-stone-200">${age}</button>`
+      ).join('');
+
+      setWizardLang(draft.lang);
+      selectWizardAvatar(draft.avatar);
+      selectWizardTheme(draft.theme);
+      selectWizardAge(draft.age);
+      selectTrack(draft.track);
+      selectStd1Lang(draft.std1Lang);
+
+      showView('onboardingView');
+      renderWizardStep();
+    }
+
+    function setWizardLang(l) {
+      draft.lang = l;
+      document.getElementById('langBtnEn').classList.toggle('border-orange-400', l === 'en');
+      document.getElementById('langBtnEn').classList.toggle('bg-orange-50', l === 'en');
+      document.getElementById('langBtnMs').classList.toggle('border-orange-400', l === 'ms');
+      document.getElementById('langBtnMs').classList.toggle('bg-orange-50', l === 'ms');
+    }
+
+    function selectWizardAvatar(a) {
+      draft.avatar = a;
+      document.querySelectorAll('.w-av-btn').forEach(b => {
+        const active = b.dataset.av === a;
+        b.classList.toggle('border-orange-400', active);
+        b.classList.toggle('bg-orange-50', active);
+      });
+    }
+
+    function selectWizardTheme(id) {
+      draft.theme = id;
+      applyTheme(id);
+      document.querySelectorAll('.w-th-btn').forEach(b => {
+        const active = b.dataset.th === id;
+        b.classList.toggle('border-stone-800', active);
+      });
+    }
+
+    function selectWizardAge(age) {
+      draft.age = age;
+      document.querySelectorAll('.w-age-btn').forEach(b => {
+        const active = Number(b.dataset.age) === age;
+        b.classList.toggle('border-orange-400', active);
+        b.classList.toggle('bg-orange-50', active);
+      });
+    }
+
+    function selectTrack(id) {
+      draft.track = id;
+      document.querySelectorAll('.track-btn').forEach(b => {
+        const active = b.id === 'track_' + id;
+        b.classList.toggle('border-orange-400', active);
+        b.classList.toggle('bg-orange-50', active);
+      });
+      document.getElementById('std1LangBox').classList.toggle('hidden', id !== 'my_std1');
+    }
+
+    function selectStd1Lang(l) {
+      draft.std1Lang = l;
+      document.getElementById('std1LangMs').classList.toggle('border-orange-400', l === 'ms');
+      document.getElementById('std1LangMs').classList.toggle('bg-orange-50', l === 'ms');
+      document.getElementById('std1LangEn').classList.toggle('border-orange-400', l === 'en');
+      document.getElementById('std1LangEn').classList.toggle('bg-orange-50', l === 'en');
+    }
+
+    function renderWizardStep() {
+      for (let i = 1; i <= 5; i++) {
+        document.getElementById('wStep' + i).classList.toggle('hidden', i !== wStep);
+      }
+      document.getElementById('wizardStepLabel').textContent = `Step ${wStep} of 5`;
+      document.getElementById('wizardProgress').style.width = `${wStep * 20}%`;
+      document.getElementById('wBackBtn').classList.toggle('hidden', wStep === 1);
+      document.getElementById('wNextBtn').textContent = wStep === 5 ? (draft.lang === 'ms' ? 'Mula!' : 'Start!') : (draft.lang === 'ms' ? 'Seterusnya' : 'Next');
+    }
+
+    function wizardBack() {
+      if (wStep > 1) { wStep--; renderWizardStep(); }
+    }
+
+    function wizardNext() {
+      document.getElementById('wError').textContent = '';
+      if (wStep === 2) {
+        draft.name = document.getElementById('wInputName').value.trim() || 'Explorer';
+      }
+      if (wStep === 5) {
+        const pin = document.getElementById('wInputPin').value.trim() || '1234';
+        if (!/^\d{4}$/.test(pin)) {
+          document.getElementById('wError').textContent = draft.lang === 'ms' ? 'PIN mesti 4 digit.' : 'PIN must be 4 digits.';
+          return;
+        }
         state = {
           name: draft.name, avatar: draft.avatar, theme: draft.theme, lang: draft.lang,
           age: draft.age, track: draft.track, std1Lang: draft.std1Lang, pin,
@@ -791,6 +1026,10 @@
       if (typeof val === 'string') return val;
       if (subjectId === 'std1_math' || subjectId === 'std1_sci') {
         return val[state.std1Lang || 'en'] || val.en;
+      }
+      return val[state.lang] || val.en;
+    }
+
     function startQuiz(subjectId, levelKey = 'easy') {
       const pool = QUESTION_BANK[subjectId] || QUESTION_BANK.y3_sci;
       const questions = shuffle(pool).slice(0, 10);
